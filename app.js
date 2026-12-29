@@ -39,6 +39,7 @@
   const restartBtn = document.getElementById('restartBtn');
   const modal = document.getElementById('modal');
   const starsEl = document.getElementById('stars');
+  const modalCard = document.querySelector('#modal .modal-card');
   const modalText = document.getElementById('modalText');
   const modalRestart = document.getElementById('modalRestart');
   const legendEl = document.getElementById('regionLegend');
@@ -723,11 +724,28 @@
       stars = 1;
       msg = '完成了！失误较多没关系，多玩几次位置会更熟。';
     }
-    starsEl.innerHTML = '★★★'.split('').map((c, i) =>
-      i < stars ? c : '<span class="off">' + c + '</span>'
-    ).join('');
+    // 星星逐个点亮跳动
+    starsEl.innerHTML = '';
+    '★★★'.split('').forEach((c, i) => {
+      const s = document.createElement('span');
+      s.textContent = c;
+      if (i < stars) {
+        s.className = 'lit';
+        s.style.animationDelay = (0.3 + i * 0.28) + 's';
+      } else {
+        s.className = 'off';
+      }
+      starsEl.appendChild(s);
+    });
     modalText.textContent = '用时 ' + timerEl.textContent + '，失误 ' + mistakes + ' 次。';
+    modalCard.classList.remove('party');
+    void modalCard.offsetWidth; // 重触发入场动画
+    modalCard.classList.add('party');
+    board.classList.remove('win-glow');
+    void board.offsetWidth;
+    board.classList.add('win-glow');
     modal.classList.remove('hidden');
+    launchConfetti();
   }
 
   // ---------- 控制 ----------
@@ -743,6 +761,8 @@
     hideLens();
     resetView();
     modal.classList.add('hidden');
+    modalCard.classList.remove('party');
+    board.classList.remove('win-glow');
     answerG.classList.add('hidden');
     hintBtn.classList.remove('active');
     slotsG.style.display = '';
@@ -769,6 +789,68 @@
   outlineBtn.addEventListener('click', toggleOutline);
   restartBtn.addEventListener('click', restart);
   modalRestart.addEventListener('click', restart);
+
+  // ---------- 胜利彩带 ----------
+  const confettiCanvas = document.getElementById('confetti');
+  let confettiTimer = null;
+  function launchConfetti() {
+    const colors = ['#e74c3c', '#e67e22', '#f1c40f', '#2ecc71', '#1abc9c', '#3498db', '#9b59b6', '#f5b301'];
+    const cvs = confettiCanvas;
+    cvs.width = window.innerWidth;
+    cvs.height = window.innerHeight;
+    cvs.style.display = 'block';
+    const ctx = cvs.getContext('2d');
+    const parts = [];
+    function burst(x, dir, count) {
+      for (let i = 0; i < count; i++) {
+        parts.push({
+          x: x + (Math.random() - 0.5) * 60,
+          y: cvs.height + 10,
+          vx: dir * (Math.random() * 3.5 + 0.8),
+          vy: -(Math.random() * 8 + 8),
+          w: 5 + Math.random() * 6,
+          h: 9 + Math.random() * 8,
+          r: Math.random() * Math.PI * 2,
+          vr: (Math.random() - 0.5) * 0.3,
+          c: colors[(Math.random() * colors.length) | 0],
+          ph: Math.random() * Math.PI * 2,
+        });
+      }
+    }
+    burst(cvs.width * 0.08, 1, 90);
+    burst(cvs.width * 0.92, -1, 90);
+    setTimeout(() => { if (confettiTimer) burst(cvs.width * 0.5, 0, 70); }, 400);
+    let t = 0;
+    clearInterval(confettiTimer);
+    confettiTimer = setInterval(() => {
+      t++;
+      ctx.clearRect(0, 0, cvs.width, cvs.height);
+      let alive = false;
+      for (const p of parts) {
+        p.vy += 0.16;
+        p.x += p.vx + Math.sin(t * 0.06 + p.ph) * 0.9;
+        p.y += p.vy;
+        p.r += p.vr;
+        if (p.y < cvs.height + 30) alive = true;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.r);
+        ctx.globalAlpha = p.y > cvs.height * 0.7
+          ? Math.max(0, 1 - (p.y - cvs.height * 0.7) / (cvs.height * 0.35))
+          : 1;
+        ctx.fillStyle = p.c;
+        // 高度随相位变化模拟翻转
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * (0.4 + 0.6 * Math.abs(Math.sin(t * 0.1 + p.ph))));
+        ctx.restore();
+      }
+      if (!alive || t > 900) {
+        clearInterval(confettiTimer);
+        confettiTimer = null;
+        ctx.clearRect(0, 0, cvs.width, cvs.height);
+        cvs.style.display = 'none';
+      }
+    }, 1000 / 60);
+  }
 
   // ---------- 地貌图层（河流 + 山峰，仅全国视图模式可用） ----------
   const geoOn = { rivers: true, peaks: true };
@@ -941,24 +1023,37 @@
     });
   }
 
+  const REGION_NAMES = { huabei: '华北', dongbei: '东北', huadong: '华东', huazhong: '华中', huanan: '华南', xinan: '西南', xibei: '西北' };
+
   // ---------- 省份选择器 ----------
   function renderPicker() {
     provGrid.innerHTML = '';
     const unavail = window.CHINA_CITIES ? window.CHINA_CITIES.unavailable : [];
-    for (const p of D.provinces) {
-      const b = document.createElement('button');
-      b.className = 'prov-btn';
-      const off = unavail.indexOf(p.adcode) >= 0;
-      b.disabled = off;
-      b.title = off ? '该省暂无市级边界数据' : p.name;
+    for (const rk of REGION_ORDER) {
+      const list = D.provinces.filter((p) => p.region === rk);
+      if (!list.length) continue;
+      const h = document.createElement('div');
+      h.className = 'picker-group-title';
       const dot = document.createElement('i');
-      dot.style.background = REGION_COLORS[p.region] || '#888';
-      b.appendChild(dot);
-      b.appendChild(document.createTextNode(p.short));
-      if (!off) {
-        b.addEventListener('click', () => enterCityLevel(p.adcode));
+      dot.style.background = REGION_COLORS[rk] || '#888';
+      h.appendChild(dot);
+      h.appendChild(document.createTextNode(list[0].regionName || REGION_NAMES[rk]));
+      provGrid.appendChild(h);
+      for (const p of list) {
+        const b = document.createElement('button');
+        b.className = 'prov-btn';
+        const off = unavail.indexOf(p.adcode) >= 0;
+        b.disabled = off;
+        b.title = off ? '该省暂无市级边界数据' : p.name;
+        const dot = document.createElement('i');
+        dot.style.background = REGION_COLORS[p.region] || '#888';
+        b.appendChild(dot);
+        b.appendChild(document.createTextNode(p.short));
+        if (!off) {
+          b.addEventListener('click', () => enterCityLevel(p.adcode));
+        }
+        provGrid.appendChild(b);
       }
-      provGrid.appendChild(b);
     }
   }
 
