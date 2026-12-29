@@ -865,7 +865,7 @@
 
   // ---------- 地貌图层（河流 + 山峰，仅全国视图模式可用） ----------
   const geoOn = { rivers: false, peaks: false };
-  const ASSET_VER = '20261229c'; // 与 index.html 的 ?v= 保持一致，防旧缓存
+  const ASSET_VER = '20261229d'; // 与 index.html 的 ?v= 保持一致，防旧缓存
 
   function ensureGeoData(cb) {
     if (window.CHINA_GEO) { cb(); return; }
@@ -1009,6 +1009,9 @@
   // 市级数据按需加载
   let cityDataLoading = false;
   function ensureCityData(cb) {
+    ensureCityDataRetry(cb, 0);
+  }
+  function ensureCityDataRetry(cb, attempt) {
     if (window.CHINA_CITIES) { cb(); return; }
     if (cityDataLoading) {
       const iv = setInterval(() => {
@@ -1018,13 +1021,39 @@
     }
     cityDataLoading = true;
     const s = document.createElement('script');
-    s.src = 'data/cities.js?v=' + ASSET_VER;
+    // 大文件偶发传输中断：失败自动重试（带随机参数绕过坏的边缘缓存）
+    s.src = 'data/cities.js?v=' + ASSET_VER + (attempt ? '&r=' + Date.now() : '');
     s.onload = () => { cityDataLoading = false; cb(); };
     s.onerror = () => {
       cityDataLoading = false;
-      alert('市级数据加载失败：请确认 data/cities.js 已生成（运行 data/build_cities.cjs）。');
+      if (attempt < 2) {
+        setTimeout(() => ensureCityDataRetry(cb, attempt + 1), 500);
+      } else {
+        showCityLoadError();
+      }
     };
     document.head.appendChild(s);
+  }
+
+  function showCityLoadError() {
+    const modal = provGrid ? provGrid.closest('.modal') : null;
+    if (modal && !modal.classList.contains('hidden')) {
+      provGrid.innerHTML = '';
+      const msg = document.createElement('div');
+      msg.className = 'picker-error';
+      msg.textContent = '市级数据加载失败，请检查网络后重试';
+      const retry = document.createElement('button');
+      retry.className = 'first-tip-btn primary';
+      retry.textContent = '重试';
+      retry.addEventListener('click', () => {
+        provGrid.innerHTML = '<div class="picker-loading">市级数据加载中…</div>';
+        ensureCityData(renderPicker);
+      });
+      provGrid.appendChild(msg);
+      provGrid.appendChild(retry);
+    } else {
+      alert('市级数据加载失败，请稍后重试。');
+    }
   }
 
   function enterCityLevel(adcode) {
@@ -1071,6 +1100,7 @@
   }
 
   function openPicker() {
+    if (!window.CHINA_CITIES) provGrid.innerHTML = '<div class="picker-loading">市级数据加载中…</div>';
     ensureCityData(renderPicker);
     picker.classList.remove('hidden');
   }
