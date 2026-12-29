@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
   <title>中国地图拼图 · 省级</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=20261229b" />
 </head>
 <body>
   <header class="topbar">
@@ -84,8 +84,11 @@
     <div class="first-tip-body">
       <b>欢迎来到中国地图拼图</b>
       <p>把拼图拖到正确位置，边玩边记全国省区分布。左上角可切换省级 / 大区 / 市级模式。</p>
+      <div class="first-tip-actions">
+        <button id="firstTipNever" class="first-tip-btn primary">不再提示</button>
+      </div>
     </div>
-    <button id="firstTipClose" class="first-tip-close" title="知道了">✕</button>
+    <button id="firstTipClose" class="first-tip-close" title="本次关闭">✕</button>
   </div>
 
   <canvas id="confetti" class="confetti-canvas"></canvas>
@@ -110,7 +113,7 @@
     </div>
   </div>
 
-  <script src="data/provinces.js"></script>
-  <script src="app.js"></script>
+  <script src="data/provinces.js?v=20261229b"></script>
+  <script src="app.js?v=20261229b"></script>
 </body>
 </html>

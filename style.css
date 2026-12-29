@@ -88,6 +88,23 @@ body {
   line-height: 1;
 }
 .first-tip-close:hover { background: rgba(138, 109, 26, 0.22); }
+.first-tip-actions { margin-top: 8px; display: flex; gap: 8px; }
+.first-tip-btn {
+  border: 1px solid #d9c68a;
+  border-radius: 7px;
+  padding: 4px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  background: #fff;
+  color: #8a6d1a;
+}
+.first-tip-btn.primary {
+  background: linear-gradient(135deg, #f5c542, #eda93c);
+  border-color: #d9a02c;
+  color: #4a3608;
+  font-weight: 600;
+}
+.first-tip-btn.primary:hover { filter: brightness(1.05); }
 
 .mode-tabs { display: flex; gap: 6px; }
 .tab {

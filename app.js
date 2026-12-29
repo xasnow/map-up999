@@ -865,11 +865,12 @@
 
   // ---------- 地貌图层（河流 + 山峰，仅全国视图模式可用） ----------
   const geoOn = { rivers: false, peaks: false };
+  const ASSET_VER = '20261229b'; // 与 index.html 的 ?v= 保持一致，防旧缓存
 
   function ensureGeoData(cb) {
     if (window.CHINA_GEO) { cb(); return; }
     const s = document.createElement('script');
-    s.src = 'data/geo.js';
+    s.src = 'data/geo.js?v=' + ASSET_VER;
     s.onload = cb;
     s.onerror = () => { /* 图层数据缺失时静默跳过 */ };
     document.head.appendChild(s);
@@ -1015,7 +1016,7 @@
     }
     cityDataLoading = true;
     const s = document.createElement('script');
-    s.src = 'data/cities.js';
+    s.src = 'data/cities.js?v=' + ASSET_VER;
     s.onload = () => { cityDataLoading = false; cb(); };
     s.onerror = () => {
       cityDataLoading = false;
@@ -1092,20 +1093,25 @@
   // ---------- 启动 ----------
   enterProvinceLevel();
 
-  // 首访引导弹条（localStorage 标记，只提示一次；清缓存才会再出现）
+  // 首访引导弹条：默认每次打开都提示；点「不再提示」写入 localStorage 后不再出现
   const tipToast = document.getElementById('firstTipToast');
   const tipClose = document.getElementById('firstTipClose');
+  const tipNever = document.getElementById('firstTipNever');
   if (tipToast && !localStorage.getItem('cnpuzzle_tip_seen')) {
-    try { localStorage.setItem('cnpuzzle_tip_seen', '1'); } catch (e) { /* 隐私模式忽略 */ }
     tipToast.classList.remove('hidden');
     const dismissTip = () => {
       if (tipToast.classList.contains('leaving')) return;
       tipToast.classList.add('leaving');
       setTimeout(() => tipToast.classList.add('hidden'), 380);
     };
-    tipClose.addEventListener('click', dismissTip);
-    tipToast.addEventListener('click', dismissTip);
-    setTimeout(dismissTip, 9000); // 9 秒后自动收起
+    tipClose.addEventListener('click', dismissTip); // 仅本次关闭
+    if (tipNever) {
+      tipNever.addEventListener('click', () => {
+        try { localStorage.setItem('cnpuzzle_tip_seen', '1'); } catch (e) { /* 隐私模式忽略 */ }
+        dismissTip();
+      });
+    }
+    setTimeout(dismissTip, 9000); // 9 秒后自动收起，下次仍会提示
   }
 
   // 深链：?mode=city&prov=110000 直接进入某省市级模式
