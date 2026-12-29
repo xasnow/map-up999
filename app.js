@@ -45,7 +45,6 @@
   const legendEl = document.getElementById('regionLegend');
   const legendTitleEl = document.querySelector('.legend-title');
   const tooltip = document.getElementById('tooltip');
-  const subtitleEl = document.querySelector('.subtitle');
   const picker = document.getElementById('provPicker');
   const provGrid = document.getElementById('provGrid');
   const pickerCancel = document.getElementById('provPickerCancel');
@@ -984,7 +983,6 @@
     minViewW = lv.VB.w / 8;
     document.title = lv.title;
     document.querySelector('h1').textContent = lv.title.split(' · ')[0];
-    subtitleEl.textContent = lv.subtitle;
     trayTitle.textContent = lv.trayLabel;
     totalCountEl.textContent = lv.items.length;
     renderLegend();
@@ -1093,6 +1091,22 @@
 
   // ---------- 启动 ----------
   enterProvinceLevel();
+
+  // 首访引导弹条（localStorage 标记，只提示一次；清缓存才会再出现）
+  const tipToast = document.getElementById('firstTipToast');
+  const tipClose = document.getElementById('firstTipClose');
+  if (tipToast && !localStorage.getItem('cnpuzzle_tip_seen')) {
+    try { localStorage.setItem('cnpuzzle_tip_seen', '1'); } catch (e) { /* 隐私模式忽略 */ }
+    tipToast.classList.remove('hidden');
+    const dismissTip = () => {
+      if (tipToast.classList.contains('leaving')) return;
+      tipToast.classList.add('leaving');
+      setTimeout(() => tipToast.classList.add('hidden'), 380);
+    };
+    tipClose.addEventListener('click', dismissTip);
+    tipToast.addEventListener('click', dismissTip);
+    setTimeout(dismissTip, 9000); // 9 秒后自动收起
+  }
 
   // 深链：?mode=city&prov=110000 直接进入某省市级模式
   const qs = new URLSearchParams(location.search);

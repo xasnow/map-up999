@@ -10,7 +10,6 @@
   <header class="topbar">
     <div class="title-block">
       <h1>中国地图拼图</h1>
-      <p class="subtitle">把省份拖到正确位置，边玩边记全国省区分布</p>
     </div>
 
     <div class="mode-tabs" role="tablist">
@@ -79,6 +78,15 @@
   </footer>
 
   <div id="tooltip" class="tooltip"></div>
+
+  <div id="firstTipToast" class="first-tip hidden">
+    <span class="first-tip-icon">💡</span>
+    <div class="first-tip-body">
+      <b>欢迎来到中国地图拼图</b>
+      <p>把拼图拖到正确位置，边玩边记全国省区分布。左上角可切换省级 / 大区 / 市级模式。</p>
+    </div>
+    <button id="firstTipClose" class="first-tip-close" title="知道了">✕</button>
+  </div>
 
   <canvas id="confetti" class="confetti-canvas"></canvas>
 

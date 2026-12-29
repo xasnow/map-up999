@@ -43,6 +43,52 @@ body {
 .title-block h1 { margin: 0; font-size: 20px; letter-spacing: 0.5px; }
 .subtitle { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
 
+/* —— 首访引导弹条 —— */
+.first-tip {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 460px;
+  padding: 14px 16px 14px 14px;
+  background: linear-gradient(135deg, #fffdf5, #fff7e0);
+  border: 1px solid #f2dfa8;
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(60, 45, 10, 0.18);
+  z-index: 70;
+  animation: tipIn 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.first-tip.hidden { display: none; }
+.first-tip.leaving { animation: tipOut 0.35s ease both; }
+@keyframes tipIn {
+  0% { opacity: 0; transform: translateX(-50%) translateY(-14px) scale(0.96); }
+  100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+@keyframes tipOut {
+  0% { opacity: 1; transform: translateX(-50%) translateY(0); }
+  100% { opacity: 0; transform: translateX(-50%) translateY(-10px); }
+}
+.first-tip-icon { font-size: 22px; line-height: 1.2; }
+.first-tip-body b { font-size: 14px; color: #8a6d1a; display: block; margin-bottom: 4px; }
+.first-tip-body p { margin: 0; font-size: 12.5px; line-height: 1.6; color: #6b5c33; }
+.first-tip-close {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(138, 109, 26, 0.12);
+  color: #8a6d1a;
+  font-size: 11px;
+  cursor: pointer;
+  line-height: 1;
+}
+.first-tip-close:hover { background: rgba(138, 109, 26, 0.22); }
+
 .mode-tabs { display: flex; gap: 6px; }
 .tab {
   border: 1px solid var(--border);
