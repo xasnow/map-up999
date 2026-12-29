@@ -761,6 +761,7 @@
     hideLens();
     resetView();
     modal.classList.add('hidden');
+    stopConfetti();
     modalCard.classList.remove('party');
     board.classList.remove('win-glow');
     answerG.classList.add('hidden');
@@ -824,14 +825,22 @@
     clearInterval(confettiTimer);
     confettiTimer = setInterval(() => {
       t++;
+      // 持续庆祝：每隔约2.4秒再喷一波，直到点击「再玩一次」
+      if (t % 150 === 0) {
+        const dir = (t / 150) % 2 === 1 ? 1 : -1;
+        burst(dir > 0 ? cvs.width * 0.15 : cvs.width * 0.85, dir, 50);
+        if ((t / 150) % 3 === 0) burst(cvs.width * 0.5, 0, 40);
+      }
+      // 清理已出界的粒子，防止内存累积
+      for (let i = parts.length - 1; i >= 0; i--) {
+        if (parts[i].y > cvs.height + 40 && parts[i].vy > 0) parts.splice(i, 1);
+      }
       ctx.clearRect(0, 0, cvs.width, cvs.height);
-      let alive = false;
       for (const p of parts) {
         p.vy += 0.16;
         p.x += p.vx + Math.sin(t * 0.06 + p.ph) * 0.9;
         p.y += p.vy;
         p.r += p.vr;
-        if (p.y < cvs.height + 30) alive = true;
         ctx.save();
         ctx.translate(p.x, p.y);
         ctx.rotate(p.r);
@@ -843,13 +852,16 @@
         ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * (0.4 + 0.6 * Math.abs(Math.sin(t * 0.1 + p.ph))));
         ctx.restore();
       }
-      if (!alive || t > 900) {
-        clearInterval(confettiTimer);
-        confettiTimer = null;
-        ctx.clearRect(0, 0, cvs.width, cvs.height);
-        cvs.style.display = 'none';
-      }
     }, 1000 / 60);
+  }
+  function stopConfetti() {
+    clearInterval(confettiTimer);
+    confettiTimer = null;
+    const cvs = confettiCanvas;
+    if (cvs) {
+      cvs.getContext('2d').clearRect(0, 0, cvs.width, cvs.height);
+      cvs.style.display = 'none';
+    }
   }
 
   // ---------- 地貌图层（河流 + 山峰，仅全国视图模式可用） ----------
