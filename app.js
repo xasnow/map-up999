@@ -1,0 +1,998 @@
+(function () {
+  'use strict';
+
+  const D = window.CHINA_DATA;
+  if (!D) {
+    document.body.innerHTML = '<h2 style="padding:40px">数据未加载：请确认 data/provinces.js 存在，并与 index.html 同目录结构。</h2>';
+    return;
+  }
+
+  // ---------- 常量 ----------
+  const NS = 'http://www.w3.org/2000/svg';
+  const REGION_COLORS = {
+    huabei: '#e74c3c',
+    dongbei: '#e67e22',
+    huadong: '#f1c40f',
+    huazhong: '#2ecc71',
+    huanan: '#1abc9c',
+    xinan: '#3498db',
+    xibei: '#9b59b6',
+  };
+  const REGION_ORDER = ['huabei', 'dongbei', 'huadong', 'huazhong', 'huanan', 'xinan', 'xibei'];
+  const CITY_TINTS = [0, 0.22, 0.45, 0.68]; // 市级：在所属大区色上按深浅轮换
+
+  // ---------- DOM ----------
+  const board = document.getElementById('board');
+  const slotsG = document.getElementById('slots');
+  const answerG = document.getElementById('answer');
+  const placedG = document.getElementById('placed');
+  const insetG = document.getElementById('inset');
+  const ghostG = document.getElementById('ghost');
+  const tray = document.getElementById('tray');
+  const trayTitle = document.getElementById('trayTitle');
+  const placedCountEl = document.getElementById('placedCount');
+  const totalCountEl = document.getElementById('totalCount');
+  const mistakesEl = document.getElementById('mistakes');
+  const timerEl = document.getElementById('timer');
+  const hintBtn = document.getElementById('hintBtn');
+  const outlineBtn = document.getElementById('outlineBtn');
+  const restartBtn = document.getElementById('restartBtn');
+  const modal = document.getElementById('modal');
+  const starsEl = document.getElementById('stars');
+  const modalText = document.getElementById('modalText');
+  const modalRestart = document.getElementById('modalRestart');
+  const legendEl = document.getElementById('regionLegend');
+  const legendTitleEl = document.querySelector('.legend-title');
+  const tooltip = document.getElementById('tooltip');
+  const subtitleEl = document.querySelector('.subtitle');
+  const picker = document.getElementById('provPicker');
+  const provGrid = document.getElementById('provGrid');
+  const pickerCancel = document.getElementById('provPickerCancel');
+  const tabs = Array.from(document.querySelectorAll('.tab[data-mode]'));
+  const riversG = document.getElementById('rivers');
+  const peaksG = document.getElementById('peaks');
+  const riverBtn = document.getElementById('riverBtn');
+  const peakBtn = document.getElementById('peakBtn');
+
+  // ---------- 工具 ----------
+  function svgEl(tag, attrs) {
+    const el = document.createElementNS(NS, tag);
+    for (const k in attrs) el.setAttribute(k, attrs[k]);
+    return el;
+  }
+
+  function ringToPath(ring, close) {
+    let d = '';
+    for (let i = 0; i < ring.length; i++) {
+      d += (i === 0 ? 'M' : 'L') + ring[i][0].toFixed(2) + ' ' + ring[i][1].toFixed(2);
+    }
+    return close ? d + 'Z' : d;
+  }
+
+  function polysToPath(polys) {
+    const parts = [];
+    for (const poly of polys) for (const ring of poly) parts.push(ringToPath(ring, true));
+    return parts.join(' ');
+  }
+
+  function hexToRgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function mixWithWhite(hex, t) {
+    const [r, g, b] = hexToRgb(hex);
+    const m = (v) => Math.round(v + (255 - v) * t);
+    return 'rgb(' + m(r) + ',' + m(g) + ',' + m(b) + ')';
+  }
+
+  // 小区域阈值与吸附
+  const SMALL_DIAG = 55;               // bbox 对角线小于此值视为“小区域”
+  const SMALL_LABEL_OFFSET = {         // 省级：标签相对中心的偏移（朝海/朝空处引）
+    110000: [30, -18],  // 北京 → 东北方向空处
+    120000: [16, 30],   // 天津 → 东南（渤海）
+    310000: [36, 14],   // 上海 → 东海
+    810000: [30, 12],   // 香港 → 东南海面
+    820000: [-30, 18],  // 澳门 → 西南海面
+  };
+  const SMALL_SNAP = 46;               // 小区域吸附半径
+
+  // 通用小区域引线偏移：沿“远离图板中心”的方向引出
+  function genericLabelOffset(center, vb) {
+    let dx = center[0] - vb.w / 2;
+    let dy = center[1] - vb.h / 2;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return [20, -16];
+    return [(dx / len) * 26, (dy / len) * 26];
+  }
+
+  // ---------- 关卡构建 ----------
+  // level = { mode, title, trayLabel, tipHtml(p), hasInset, items, byKey, VB }
+  let level = null;
+
+  function decorateItem(base, vb, color, extra) {
+    const [minX, minY, maxX, maxY] = base.bbox;
+    const w = maxX - minX;
+    const h = maxY - minY;
+    const diag = Math.hypot(w, h);
+    const small = diag < SMALL_DIAG;
+    const snap = small ? SMALL_SNAP : Math.max(20, Math.min(0.5 * diag, 120));
+    const off = SMALL_LABEL_OFFSET[base.adcode] ||
+      (small ? genericLabelOffset(base.center, vb) : null);
+    return {
+      ...base,
+      ...extra,
+      key: String(base.adcode),
+      pathD: polysToPath(base.polys),
+      w, h, diag, small, snap,
+      labelPos: off ? [base.center[0] + off[0], base.center[1] + off[1]] : base.center,
+      color,
+      placed: false,
+    };
+  }
+
+  function buildProvinceLevel() {
+    const vb = D.viewBox;
+    const items = D.provinces.map((p) =>
+      decorateItem(p, vb, REGION_COLORS[p.region] || '#888', {
+        labelText: p.abbr || p.short,
+        answerText: p.short,
+      })
+    );
+    const byKey = {};
+    for (const p of items) byKey[p.key] = p;
+    return {
+      mode: 'province',
+      title: '中国地图拼图 · 省级',
+      subtitle: '把省份拖到正确位置，边玩边记全国省区分布',
+      trayLabel: '待放置省份',
+      hasInset: true,
+      items, byKey, VB: vb,
+      tipHtml: (p) =>
+        '<b>' + p.name + '</b><br>简称：' + p.abbr + '　省会：' + p.capital + '<br>大区：' + p.regionName,
+    };
+  }
+
+  // 大区级别：7 个大区块 = 区内省份多边形合并（even-odd 拼接，省界不重叠）
+  function polygonArea(polys) {
+    let a = 0;
+    for (const poly of polys) {
+      const ring = poly[0];
+      let s = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const j = (i + 1) % ring.length;
+        s += ring[i][0] * ring[j][1] - ring[j][0] * ring[i][1];
+      }
+      a += Math.abs(s) / 2;
+    }
+    return a;
+  }
+
+  function buildRegionLevel() {
+    const vb = D.viewBox;
+    const groups = {};
+    for (const p of D.provinces) {
+      (groups[p.region] = groups[p.region] || []).push(p);
+    }
+    const items = REGION_ORDER.map((rid) => {
+      const list = groups[rid];
+      const polys = [];
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      let area = 0, cx = 0, cy = 0;
+      for (const p of list) {
+        for (const poly of p.polys) polys.push(poly);
+        x0 = Math.min(x0, p.bbox[0]); y0 = Math.min(y0, p.bbox[1]);
+        x1 = Math.max(x1, p.bbox[2]); y1 = Math.max(y1, p.bbox[3]);
+        const a = polygonArea(p.polys);
+        area += a;
+        cx += p.center[0] * a;
+        cy += p.center[1] * a;
+      }
+      return decorateItem(
+        { adcode: 'R' + rid, polys, bbox: [x0, y0, x1, y1], center: [cx / area, cy / area] },
+        vb,
+        REGION_COLORS[rid],
+        { labelText: D.regions[rid], answerText: D.regions[rid] }
+      );
+    });
+    const byKey = {};
+    for (const p of items) byKey[p.key] = p;
+    return {
+      mode: 'region',
+      title: '中国地图拼图 · 大区',
+      subtitle: '把七大地理分区拖回正确位置，颜色即省级模式中的大区配色',
+      trayLabel: '待放置大区',
+      hasInset: true,
+      items, byKey, VB: vb,
+      tipHtml: (p) =>
+        '<b>' + p.labelText + '</b><br>' +
+        groups[p.key.slice(1)].map((x) => x.short).join('、'),
+    };
+  }
+
+  function buildCityLevel(provData) {
+    const vb = provData.viewBox;
+    const baseColor = REGION_COLORS[provData.region] || '#888';
+    const items = provData.cities.map((c, i) =>
+      decorateItem(c, vb, mixWithWhite(baseColor, CITY_TINTS[i % CITY_TINTS.length]), {
+        labelText: c.short,
+        answerText: c.short,
+      })
+    );
+    const byKey = {};
+    for (const p of items) byKey[p.key] = p;
+    return {
+      mode: 'city',
+      title: '市级识记 · ' + provData.name,
+      subtitle: provData.name + '（' + provData.regionName + '）· 把 ' +
+        items.length + ' 个市/区拖回正确位置',
+      trayLabel: '待放置市/区',
+      hasInset: false,
+      items, byKey, VB: vb,
+      provName: provData.name,
+      tipHtml: (p) => '<b>' + p.name + '</b><br>所属：' + provData.name,
+    };
+  }
+
+  // ---------- 视图缩放 / 平移 ----------
+  const view = { x: 0, y: 0, w: 0, h: 0 }; // 当前 viewBox
+  let minViewW = 0;                         // 最大放大 8 倍
+
+  function applyView() {
+    board.setAttribute('viewBox', view.x + ' ' + view.y + ' ' + view.w + ' ' + view.h);
+  }
+
+  function clampView() {
+    const VB = level.VB;
+    if (view.w >= VB.w) { view.x = 0; view.w = VB.w; }
+    else view.x = Math.min(Math.max(view.x, 0), VB.w - view.w);
+    if (view.h >= VB.h) { view.y = 0; view.h = VB.h; }
+    else view.y = Math.min(Math.max(view.y, 0), VB.h - view.h);
+  }
+
+  function resetView() {
+    view.x = 0;
+    view.y = 0;
+    view.w = level.VB.w;
+    view.h = level.VB.h;
+    applyView();
+  }
+
+  // 以屏幕点为锚缩放（factor > 1 放大）
+  function zoomAt(clientX, clientY, factor) {
+    const pt = screenToBoard(clientX, clientY);
+    let newW = view.w / factor;
+    newW = Math.max(minViewW, Math.min(level.VB.w, newW));
+    const actual = view.w / newW;
+    const newH = view.h / actual;
+    const fx = (pt.x - view.x) / view.w;
+    const fy = (pt.y - view.y) / view.h;
+    view.x = pt.x - fx * newW;
+    view.y = pt.y - fy * newH;
+    view.w = newW;
+    view.h = newH;
+    clampView();
+    applyView();
+  }
+
+  function boardCenterScreen() {
+    const r = board.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }
+
+  board.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.25 : 0.8);
+  }, { passive: false });
+
+  document.getElementById('zoomInBtn').addEventListener('click', () => {
+    const c = boardCenterScreen();
+    zoomAt(c.x, c.y, 1.4);
+  });
+  document.getElementById('zoomOutBtn').addEventListener('click', () => {
+    const c = boardCenterScreen();
+    zoomAt(c.x, c.y, 1 / 1.4);
+  });
+  document.getElementById('zoomResetBtn').addEventListener('click', resetView);
+
+  // 平移：按住地图拖动（与托盘碎片拖拽互不冲突）
+  let panning = null;
+  board.addEventListener('pointerdown', (e) => {
+    if (dragging || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    panning = { cx: e.clientX, cy: e.clientY, vx: view.x, vy: view.y };
+    board.setPointerCapture(e.pointerId);
+    board.classList.add('panning');
+  });
+  board.addEventListener('pointermove', (e) => {
+    if (!panning) return;
+    const rect = board.getBoundingClientRect();
+    const unitsPerPixel = view.w / rect.width;
+    view.x = panning.vx - (e.clientX - panning.cx) * unitsPerPixel;
+    view.y = panning.vy - (e.clientY - panning.cy) * unitsPerPixel;
+    clampView();
+    applyView();
+  });
+  function endPan(e) {
+    if (!panning) return;
+    panning = null;
+    board.classList.remove('panning');
+    if (board.hasPointerCapture && board.hasPointerCapture(e.pointerId)) {
+      board.releasePointerCapture(e.pointerId);
+    }
+  }
+  board.addEventListener('pointerup', endPan);
+  board.addEventListener('pointercancel', endPan);
+
+  // ---------- 图例 ----------
+  function renderLegend() {
+    const isProvince = level.mode === 'province';
+    legendEl.style.display = isProvince ? '' : 'none';
+    legendTitleEl.style.display = isProvince ? '' : 'none';
+    if (!isProvince) return;
+    legendEl.innerHTML = '';
+    for (const r of REGION_ORDER) {
+      const b = document.createElement('span');
+      b.className = 'legend-item';
+      const i = document.createElement('i');
+      i.style.background = REGION_COLORS[r];
+      b.appendChild(i);
+      b.appendChild(document.createTextNode(D.regions[r]));
+      legendEl.appendChild(b);
+    }
+  }
+
+  // ---------- 槽位（淡轮廓） ----------
+  function renderSlots() {
+    slotsG.innerHTML = '';
+    for (const p of level.items) {
+      slotsG.appendChild(svgEl('path', {
+        d: p.pathD,
+        fill: p.color,
+        'fill-opacity': 0.12,
+        stroke: '#9aa0a6',
+        'stroke-width': 1,
+        'stroke-dasharray': '3 2',
+        'fill-rule': 'evenodd',
+      }));
+    }
+    for (const b of smallClusterBoxes()) {
+      slotsG.appendChild(svgEl('rect', {
+        x: b.x0,
+        y: b.y0,
+        width: b.x1 - b.x0,
+        height: b.y1 - b.y0,
+        rx: 5,
+        fill: b.color,
+        'fill-opacity': 0.10,
+        stroke: b.color,
+        'stroke-width': 1.4,
+        'stroke-dasharray': '4 3',
+      }));
+    }
+  }
+
+  // 小区域投放框：紧凑边距 + 相交合并
+  function smallClusterBoxes() {
+    const items = [];
+    for (const p of level.items) {
+      if (!p.small) continue;
+      const pad = Math.min(8, Math.max(3, (SMALL_DIAG - p.diag) / 4));
+      items.push({
+        color: p.color,
+        x0: p.bbox[0] - pad, y0: p.bbox[1] - pad,
+        x1: p.bbox[2] + pad, y1: p.bbox[3] + pad,
+      });
+    }
+    let merged = true;
+    while (merged) {
+      merged = false;
+      outer:
+      for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+          const a = items[i], b = items[j];
+          if (a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1) {
+            a.x0 = Math.min(a.x0, b.x0); a.y0 = Math.min(a.y0, b.y0);
+            a.x1 = Math.max(a.x1, b.x1); a.y1 = Math.max(a.y1, b.y1);
+            items.splice(j, 1);
+            merged = true;
+            break outer;
+          }
+        }
+      }
+    }
+    return items;
+  }
+
+  // 小区域引线 + 名签（答案层与已放置层共用）
+  function appendLeaderLabel(g, p, text, fontSize, extraClass) {
+    if (p.small) {
+      g.appendChild(svgEl('line', {
+        x1: p.center[0], y1: p.center[1],
+        x2: p.labelPos[0], y2: p.labelPos[1],
+        stroke: '#6b7280', 'stroke-width': 0.8,
+      }));
+    }
+    const attrs = {
+      x: p.labelPos[0],
+      y: p.labelPos[1],
+      'text-anchor': 'middle',
+      'dominant-baseline': 'central',
+      'font-size': p.small ? Math.max(fontSize, 11) : fontSize,
+      'pointer-events': 'none',
+    };
+    if (extraClass) attrs.class = extraClass;
+    else { attrs.fill = '#1f2933'; attrs['font-weight'] = 600; }
+    const t = svgEl('text', attrs);
+    t.textContent = text;
+    g.appendChild(t);
+  }
+
+  // ---------- 答案层 ----------
+  function labelSize(p, k) {
+    return Math.min(20, Math.max(7, Math.min(p.w, p.h) * k));
+  }
+  function renderAnswer() {
+    answerG.innerHTML = '';
+    for (const p of level.items) {
+      answerG.appendChild(svgEl('path', {
+        d: p.pathD,
+        fill: p.color,
+        'fill-opacity': 0.55,
+        stroke: '#555',
+        'stroke-width': 0.8,
+        'fill-rule': 'evenodd',
+      }));
+    }
+    for (const p of level.items) {
+      appendLeaderLabel(answerG, p, p.answerText, labelSize(p, 0.18));
+    }
+  }
+
+  // ---------- 插页（南海诸岛 + 九段线，仅省级模式） ----------
+  function renderInset() {
+    insetG.innerHTML = '';
+    if (!level.hasInset) return;
+    const iv = D.inset.viewBox;
+    const margin = 10;
+    const tx = level.VB.w - iv.w - margin;
+    const ty = level.VB.h - iv.h - margin;
+    const g = svgEl('g', { transform: 'translate(' + tx + ' ' + ty + ')' });
+    g.appendChild(svgEl('rect', {
+      x: 0, y: 0, width: iv.w, height: iv.h,
+      fill: '#fff', 'fill-opacity': 0.94, stroke: '#9aa0a6', 'stroke-width': 1,
+    }));
+    for (const line of D.inset.jiuduan) {
+      g.appendChild(svgEl('path', {
+        d: ringToPath(line, false),
+        fill: 'none',
+        stroke: '#c0392b',
+        'stroke-width': 1.4,
+        'stroke-dasharray': '4 2',
+      }));
+    }
+    for (const ring of D.inset.islands) {
+      g.appendChild(svgEl('path', {
+        d: ringToPath(ring, true),
+        fill: '#8fb3d9',
+        stroke: '#56728f',
+        'stroke-width': 0.5,
+      }));
+    }
+    const t = svgEl('text', {
+      x: iv.w / 2, y: iv.h - 6,
+      'text-anchor': 'middle', 'font-size': 10, fill: '#333',
+    });
+    t.textContent = D.inset.label;
+    g.appendChild(t);
+    insetG.appendChild(g);
+  }
+
+  // ---------- 工具提示 ----------
+  function showTooltip(p, e) {
+    tooltip.innerHTML = level.tipHtml(p);
+    tooltip.classList.add('show');
+    moveTooltip(e);
+  }
+  function moveTooltip(e) {
+    tooltip.style.left = (e.clientX + 14) + 'px';
+    tooltip.style.top = (e.clientY + 14) + 'px';
+  }
+  function hideTooltip() { tooltip.classList.remove('show'); }
+
+  // ---------- 托盘 ----------
+  function renderTray() {
+    tray.innerHTML = '';
+    for (const p of level.items) {
+      if (p.placed) continue;
+      const item = document.createElement('div');
+      item.className = 'piece';
+      item.dataset.key = p.key;
+      const pad = Math.max(4, Math.min(p.w, p.h) * 0.12);
+      const svg = svgEl('svg', {
+        viewBox: (p.bbox[0] - pad) + ' ' + (p.bbox[1] - pad) + ' ' + (p.w + pad * 2) + ' ' + (p.h + pad * 2),
+        preserveAspectRatio: 'xMidYMid meet',
+      });
+      svg.appendChild(svgEl('path', {
+        d: p.pathD,
+        fill: p.color,
+        'fill-opacity': 0.85,
+        stroke: '#333',
+        'stroke-width': 1.2,
+        'fill-rule': 'evenodd',
+      }));
+      item.appendChild(svg);
+      const name = document.createElement('span');
+      name.className = 'piece-name';
+      name.textContent = p.short;
+      item.appendChild(name);
+
+      item.addEventListener('pointerdown', onPointerDown);
+      item.addEventListener('pointermove', onPointerMove);
+      item.addEventListener('pointerup', onPointerUp);
+      item.addEventListener('pointercancel', onPointerUp);
+      item.addEventListener('pointerenter', (e) => showTooltip(p, e));
+      item.addEventListener('pointermove', (e) => { if (tooltip.classList.contains('show') && !dragging) moveTooltip(e); });
+      item.addEventListener('pointerleave', hideTooltip);
+      tray.appendChild(item);
+    }
+  }
+
+  // ---------- 拖拽 ----------
+  let dragging = null; // { p, item, ghost, grabDx, grabDy }
+
+  function screenToBoard(clientX, clientY) {
+    const pt = board.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const ctm = board.getScreenCTM();
+    if (!ctm) return { x: 0, y: 0 };
+    const p = pt.matrixTransform(ctm.inverse());
+    return { x: p.x, y: p.y };
+  }
+
+  function isInBoard(pt) {
+    return pt.x >= 0 && pt.x <= level.VB.w && pt.y >= 0 && pt.y <= level.VB.h;
+  }
+
+  // ---------- 放大镜（仅小区域进入吸附范围时） ----------
+  const lensG = document.getElementById('lens');
+  const lensClipCircle = document.getElementById('lensClipCircle');
+  const lensBg = document.getElementById('lensBg');
+  const lensFrame = document.getElementById('lensFrame');
+  const lensContent = document.getElementById('lensContent');
+  const LENS_MAG = 3;
+  const LENS_R_FRAC = 0.11;    // 半径 = 当前视图宽度的 11%（屏幕尺寸恒定）
+
+  function updateLens(pt) {
+    if (!dragging || !isInBoard(pt)) { hideLens(); return; }
+    const p = dragging.p;
+    if (!p.small) { hideLens(); return; }
+    if (Math.hypot(pt.x - p.center[0], pt.y - p.center[1]) > p.snap) { hideLens(); return; }
+    const r = LENS_R_FRAC * view.w;
+    let lx = pt.x - r * 1.45;
+    let ly = pt.y - r * 1.45;
+    lx = Math.min(Math.max(lx, view.x + r), view.x + view.w - r);
+    ly = Math.min(Math.max(ly, view.y + r), view.y + view.h - r);
+    for (const c of [lensClipCircle, lensBg, lensFrame]) {
+      c.setAttribute('cx', lx);
+      c.setAttribute('cy', ly);
+      c.setAttribute('r', r);
+    }
+    lensFrame.setAttribute('stroke-width', Math.max(1.5, view.w / 500));
+    lensContent.setAttribute('transform',
+      'translate(' + lx + ' ' + ly + ') scale(' + LENS_MAG + ') translate(' + (-pt.x) + ' ' + (-pt.y) + ')');
+    lensG.style.display = '';
+  }
+  function hideLens() { lensG.style.display = 'none'; }
+
+  function onPointerDown(e) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const item = e.currentTarget;
+    const p = level.byKey[item.dataset.key];
+    if (!p || p.placed || dragging) return;
+    e.preventDefault();
+    item.setPointerCapture(e.pointerId);
+    hideTooltip();
+    const ghost = svgEl('path', {
+      d: p.pathD,
+      fill: p.color,
+      'fill-opacity': 0.85,
+      stroke: '#222',
+      'stroke-width': 1.6,
+      'fill-rule': 'evenodd',
+      'pointer-events': 'none',
+    });
+    ghostG.appendChild(ghost);
+    item.classList.add('dragging');
+    // 抓取点在托盘里、处于画板坐标系之外，不能用它算偏移；
+    // 直接让碎块中心跟随光标（grabDx/grabDy = 0），落点判定同样以中心为准。
+    dragging = { p, item, ghost, grabDx: 0, grabDy: 0 };
+    moveGhostTo(e);
+    startTimer();
+  }
+
+  function moveGhostTo(e) {
+    if (!dragging) return;
+    const pt = screenToBoard(e.clientX, e.clientY);
+    const tx = pt.x - dragging.grabDx - dragging.p.center[0];
+    const ty = pt.y - dragging.grabDy - dragging.p.center[1];
+    dragging.ghost.setAttribute('transform', 'translate(' + tx + ' ' + ty + ')');
+    updateLens(pt);
+  }
+
+  function onPointerMove(e) {
+    if (!dragging) return;
+    moveGhostTo(e);
+  }
+
+  function onPointerUp(e) {
+    if (!dragging) return;
+    const d = dragging;
+    dragging = null;
+    hideLens();
+    const pt = screenToBoard(e.clientX, e.clientY);
+    const cx = pt.x - d.grabDx;
+    const cy = pt.y - d.grabDy;
+    const dist = Math.hypot(cx - d.p.center[0], cy - d.p.center[1]);
+
+    if (isInBoard(pt) && dist <= d.p.snap) {
+      placePiece(d.p, d.item, d.ghost);
+    } else {
+      d.ghost.remove();
+      d.item.classList.remove('dragging');
+      if (isInBoard(pt)) recordMistake();
+    }
+    if (d.item.hasPointerCapture && d.item.hasPointerCapture(e.pointerId)) {
+      d.item.releasePointerCapture(e.pointerId);
+    }
+  }
+
+  function placePiece(p, item, ghost) {
+    p.placed = true;
+    ghost.remove();
+    item.remove();
+
+    const g = svgEl('g', { 'data-key': p.key });
+    g.appendChild(svgEl('path', {
+      d: p.pathD,
+      fill: p.color,
+      'fill-opacity': 0.62,
+      stroke: '#333',
+      'stroke-width': 1,
+      'fill-rule': 'evenodd',
+    }));
+    appendLeaderLabel(g, p, p.labelText, labelSize(p, 0.15), 'placed-label');
+    g.addEventListener('pointerenter', (e) => showTooltip(p, e));
+    g.addEventListener('pointermove', (e) => { if (tooltip.classList.contains('show')) moveTooltip(e); });
+    g.addEventListener('pointerleave', hideTooltip);
+    placedG.appendChild(g);
+
+    placedCount++;
+    updateStats();
+    checkComplete();
+  }
+
+  // ---------- 状态 ----------
+  let placedCount = 0;
+  let mistakes = 0;
+  let startTime = null;
+  let timerInt = null;
+  let finished = false;
+
+  function updateStats() {
+    placedCountEl.textContent = placedCount;
+    mistakesEl.textContent = mistakes;
+  }
+  function recordMistake() {
+    mistakes++;
+    mistakesEl.textContent = mistakes;
+  }
+
+  function startTimer() {
+    if (startTime) return;
+    startTime = Date.now();
+    timerInt = setInterval(() => {
+      const s = Math.floor((Date.now() - startTime) / 1000);
+      const mm = String(Math.floor(s / 60)).padStart(2, '0');
+      const ss = String(s % 60).padStart(2, '0');
+      timerEl.textContent = mm + ':' + ss;
+    }, 500);
+  }
+  function stopTimer() {
+    if (timerInt) { clearInterval(timerInt); timerInt = null; }
+  }
+
+  function checkComplete() {
+    if (placedCount === level.items.length && !finished) finish();
+  }
+
+  function finish() {
+    finished = true;
+    stopTimer();
+    // 星级阈值随碎片数量缩放（省级 34：≤2 / ≤8）
+    const n = level.items.length;
+    const t3 = Math.max(2, Math.round(n * 0.06));
+    const t2 = Math.max(t3 + 1, Math.round(n * 0.25));
+    let stars, msg;
+    if (mistakes <= t3) {
+      stars = 3;
+      msg = '太棒了！几乎一次到位，你对这些位置非常熟悉。';
+    } else if (mistakes <= t2) {
+      stars = 2;
+      msg = '不错！已经掌握大部分位置，再巩固一下更稳。';
+    } else {
+      stars = 1;
+      msg = '完成了！失误较多没关系，多玩几次位置会更熟。';
+    }
+    starsEl.innerHTML = '★★★'.split('').map((c, i) =>
+      i < stars ? c : '<span class="off">' + c + '</span>'
+    ).join('');
+    modalText.textContent = '用时 ' + timerEl.textContent + '，失误 ' + mistakes + ' 次。';
+    modal.classList.remove('hidden');
+  }
+
+  // ---------- 控制 ----------
+  function restart() {
+    placedCount = 0;
+    mistakes = 0;
+    startTime = null;
+    finished = false;
+    stopTimer();
+    timerEl.textContent = '00:00';
+    placedG.innerHTML = '';
+    ghostG.innerHTML = '';
+    hideLens();
+    resetView();
+    modal.classList.add('hidden');
+    answerG.classList.add('hidden');
+    hintBtn.classList.remove('active');
+    slotsG.style.display = '';
+    outlineBtn.classList.remove('active');
+    outlineBtn.textContent = '隐藏轮廓';
+    for (const p of level.items) p.placed = false;
+    renderTray();
+    updateStats();
+  }
+
+  function toggleAnswer() {
+    const hidden = answerG.classList.toggle('hidden');
+    hintBtn.classList.toggle('active', !hidden);
+  }
+
+  function toggleOutline() {
+    const on = slotsG.style.display !== 'none';
+    slotsG.style.display = on ? 'none' : '';
+    outlineBtn.classList.toggle('active', !on);
+    outlineBtn.textContent = on ? '显示轮廓' : '隐藏轮廓';
+  }
+
+  hintBtn.addEventListener('click', toggleAnswer);
+  outlineBtn.addEventListener('click', toggleOutline);
+  restartBtn.addEventListener('click', restart);
+  modalRestart.addEventListener('click', restart);
+
+  // ---------- 地貌图层（河流 + 山峰，仅全国视图模式可用） ----------
+  const geoOn = { rivers: true, peaks: true };
+
+  function ensureGeoData(cb) {
+    if (window.CHINA_GEO) { cb(); return; }
+    const s = document.createElement('script');
+    s.src = 'data/geo.js';
+    s.onload = cb;
+    s.onerror = () => { /* 图层数据缺失时静默跳过 */ };
+    document.head.appendChild(s);
+  }
+
+  function renderGeoLayers() {
+    riversG.innerHTML = '';
+    peaksG.innerHTML = '';
+    const geo = window.CHINA_GEO;
+    if (!geo || level.mode === 'city') return;
+    if (geoOn.rivers) {
+      const labelList = [];
+      for (const r of geo.rivers) {
+        // 按流域长度分级线宽：干流粗、支流细
+        const w = r.len >= 250 ? 2.4 : (r.len >= 120 ? 1.8 : 1.2);
+        for (const line of r.lines) {
+          riversG.appendChild(svgEl('path', {
+            d: ringToPath(line, false),
+            fill: 'none',
+            stroke: '#4a90d9',
+            'stroke-width': w,
+            'stroke-opacity': 0.9,
+            'stroke-linejoin': 'round',
+            'stroke-linecap': 'round',
+          }));
+        }
+        // 河名标注（够长才标，白描边保证可读）
+        if (r.lx !== undefined && r.len >= 60) {
+          const t = svgEl('text', {
+            x: r.lx,
+            y: r.ly - 4,
+            'text-anchor': 'middle',
+            'font-size': 8,
+            fill: '#2b6cb0',
+            stroke: '#ffffff',
+            'stroke-width': 2.2,
+            'paint-order': 'stroke',
+            'stroke-linejoin': 'round',
+          });
+          t.textContent = r.name;
+          labelList.push(t);
+        }
+      }
+      for (const t of labelList) riversG.appendChild(t); // 标签置于线条之上
+    }
+    if (geoOn.peaks) {
+      for (const pk of geo.peaks) {
+        const g = svgEl('g');
+        g.appendChild(svgEl('path', {
+          d: 'M' + pk.x + ' ' + (pk.y - 4.5) + 'L' + (pk.x + 4) + ' ' + (pk.y + 3) +
+            'L' + (pk.x - 4) + ' ' + (pk.y + 3) + 'Z',
+          fill: '#a05a2c',
+          stroke: '#6b3f1d',
+          'stroke-width': 0.6,
+        }));
+        const t = svgEl('text', {
+          x: pk.x,
+          y: pk.y + 12,
+          'text-anchor': 'middle',
+          'font-size': 9,
+          fill: '#6b3f1d',
+        });
+        t.textContent = pk.name;
+        g.appendChild(t);
+        // 海拔标注（第二行）
+        const e = svgEl('text', {
+          x: pk.x,
+          y: pk.y + 20,
+          'text-anchor': 'middle',
+          'font-size': 6.5,
+          fill: '#a3765a',
+        });
+        e.textContent = pk.elev + 'm';
+        g.appendChild(e);
+        peaksG.appendChild(g);
+      }
+    }
+  }
+
+  function applyGeoToggles() {
+    riversG.style.display = geoOn.rivers ? '' : 'none';
+    peaksG.style.display = geoOn.peaks ? '' : 'none';
+  }
+
+  function applyGeoButtons() {
+    const avail = level && level.mode !== 'city';
+    riverBtn.style.display = avail ? '' : 'none';
+    peakBtn.style.display = avail ? '' : 'none';
+    riverBtn.classList.toggle('active', geoOn.rivers);
+    peakBtn.classList.toggle('active', geoOn.peaks);
+  }
+
+  riverBtn.addEventListener('click', () => {
+    geoOn.rivers = !geoOn.rivers;
+    applyGeoToggles();
+    applyGeoButtons();
+  });
+  peakBtn.addEventListener('click', () => {
+    geoOn.peaks = !geoOn.peaks;
+    applyGeoToggles();
+    applyGeoButtons();
+  });
+
+  // ---------- 关卡进入 / 切换 ----------
+  function setActiveTab(mode) {
+    for (const t of tabs) t.classList.toggle('active', t.dataset.mode === mode);
+  }
+
+  function enterLevel(lv) {
+    level = lv;
+    minViewW = lv.VB.w / 8;
+    document.title = lv.title;
+    document.querySelector('h1').textContent = lv.title.split(' · ')[0];
+    subtitleEl.textContent = lv.subtitle;
+    trayTitle.textContent = lv.trayLabel;
+    totalCountEl.textContent = lv.items.length;
+    renderLegend();
+    renderSlots();
+    renderAnswer();
+    renderInset();
+    setActiveTab(lv.mode);
+    applyGeoButtons();
+    ensureGeoData(() => { renderGeoLayers(); applyGeoToggles(); });
+    restart(); // 复位状态并渲染托盘
+  }
+
+  function enterProvinceLevel() {
+    enterLevel(buildProvinceLevel());
+  }
+
+  function enterRegionLevel() {
+    enterLevel(buildRegionLevel());
+  }
+
+  // 市级数据按需加载
+  let cityDataLoading = false;
+  function ensureCityData(cb) {
+    if (window.CHINA_CITIES) { cb(); return; }
+    if (cityDataLoading) {
+      const iv = setInterval(() => {
+        if (window.CHINA_CITIES) { clearInterval(iv); cb(); }
+      }, 120);
+      return;
+    }
+    cityDataLoading = true;
+    const s = document.createElement('script');
+    s.src = 'data/cities.js';
+    s.onload = () => { cityDataLoading = false; cb(); };
+    s.onerror = () => {
+      cityDataLoading = false;
+      alert('市级数据加载失败：请确认 data/cities.js 已生成（运行 data/build_cities.cjs）。');
+    };
+    document.head.appendChild(s);
+  }
+
+  function enterCityLevel(adcode) {
+    ensureCityData(() => {
+      const pd = window.CHINA_CITIES.provinces[String(adcode)];
+      if (!pd) return;
+      picker.classList.add('hidden');
+      enterLevel(buildCityLevel(pd));
+    });
+  }
+
+  // ---------- 省份选择器 ----------
+  function renderPicker() {
+    provGrid.innerHTML = '';
+    const unavail = window.CHINA_CITIES ? window.CHINA_CITIES.unavailable : [];
+    for (const p of D.provinces) {
+      const b = document.createElement('button');
+      b.className = 'prov-btn';
+      const off = unavail.indexOf(p.adcode) >= 0;
+      b.disabled = off;
+      b.title = off ? '该省暂无市级边界数据' : p.name;
+      const dot = document.createElement('i');
+      dot.style.background = REGION_COLORS[p.region] || '#888';
+      b.appendChild(dot);
+      b.appendChild(document.createTextNode(p.short));
+      if (!off) {
+        b.addEventListener('click', () => enterCityLevel(p.adcode));
+      }
+      provGrid.appendChild(b);
+    }
+  }
+
+  function openPicker() {
+    ensureCityData(renderPicker);
+    picker.classList.remove('hidden');
+  }
+
+  pickerCancel.addEventListener('click', () => {
+    picker.classList.add('hidden');
+    if (!level || level.mode !== 'city') setActiveTab('province');
+  });
+  picker.addEventListener('click', (e) => {
+    if (e.target === picker) pickerCancel.click();
+  });
+
+  for (const t of tabs) {
+    if (t.disabled) continue;
+    t.addEventListener('click', () => {
+      if (t.dataset.mode === 'province') enterProvinceLevel();
+      else if (t.dataset.mode === 'region') enterRegionLevel();
+      else if (t.dataset.mode === 'city') openPicker();
+    });
+  }
+
+  // ---------- 启动 ----------
+  enterProvinceLevel();
+
+  // 深链：?mode=city&prov=110000 直接进入某省市级模式
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('mode') === 'city') {
+    const prov = qs.get('prov');
+    if (prov) enterCityLevel(prov);
+  } else if (qs.get('mode') === 'region') {
+    enterRegionLevel();
+  }
+})();

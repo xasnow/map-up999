@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>中国地图拼图 · 省级</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="title-block">
+      <h1>中国地图拼图</h1>
+      <p class="subtitle">把省份拖到正确位置，边玩边记全国省区分布</p>
+    </div>
+
+    <div class="mode-tabs" role="tablist">
+      <button class="tab active" data-mode="province">省级拼图</button>
+      <button class="tab" data-mode="region">大区拼图</button>
+      <button class="tab" data-mode="city">市级识记</button>
+    </div>
+
+    <div class="stats">
+      <span class="stat">已放置 <b id="placedCount">0</b>/<span id="totalCount">0</span></span>
+      <span class="stat">失误 <b id="mistakes">0</b></span>
+      <span class="stat">用时 <b id="timer">00:00</b></span>
+    </div>
+
+    <div class="controls">
+      <button id="hintBtn" class="btn">显示答案</button>
+      <button id="outlineBtn" class="btn active">隐藏轮廓</button>
+      <button id="riverBtn" class="btn active" title="显示主要河流">河流</button>
+      <button id="peakBtn" class="btn active" title="显示著名山峰">山峰</button>
+      <button id="restartBtn" class="btn primary">重新开始</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section id="boardWrap" class="board-wrap">
+      <svg id="board" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">
+        <g id="slots"></g>
+        <g id="rivers" class="geo-layer" pointer-events="none"></g>
+        <g id="peaks" class="geo-layer" pointer-events="none"></g>
+        <g id="answer" class="hidden"></g>
+        <g id="placed"></g>
+        <g id="inset"></g>
+        <g id="lens" pointer-events="none" style="display:none">
+          <clipPath id="lensClip"><circle id="lensClipCircle" cx="0" cy="0" r="0"/></clipPath>
+          <circle id="lensBg" cx="0" cy="0" r="0" fill="#ffffff" fill-opacity="0.97"/>
+          <g clip-path="url(#lensClip)">
+            <g id="lensContent">
+              <use href="#slots"/>
+              <use href="#placed"/>
+            </g>
+          </g>
+          <circle id="lensFrame" cx="0" cy="0" r="0" fill="none" stroke="#2f6fed" stroke-width="2"/>
+        </g>
+        <g id="ghost"></g>
+      </svg>
+      <div class="zoom-controls">
+        <button id="zoomInBtn" title="放大">＋</button>
+        <button id="zoomOutBtn" title="缩小">－</button>
+        <button id="zoomResetBtn" title="复位视图">⟲</button>
+      </div>
+    </section>
+
+    <aside class="tray-wrap">
+      <div class="tray-head">
+        <span id="trayTitle">待放置省份</span>
+        <small>拖到地图对应位置</small>
+      </div>
+      <div id="tray" class="tray"></div>
+    </aside>
+  </main>
+
+  <footer class="legend-wrap">
+    <span class="legend-title">大区图例</span>
+    <div id="regionLegend" class="region-legend"></div>
+    <span class="data-source">数据来源：高德开放平台行政区划数据（DataV.GeoAtlas）· 河流经境内裁剪仅保留中国河段 · 仅供学习交流 · 正式发布请用自然资源部标准地图（带审图号）</span>
+  </footer>
+
+  <div id="tooltip" class="tooltip"></div>
+
+  <div id="modal" class="modal hidden">
+    <div class="modal-card">
+      <h2>拼图完成！</h2>
+      <div id="stars" class="stars"></div>
+      <p id="modalText" class="modal-text"></p>
+      <button id="modalRestart" class="btn primary">再玩一次</button>
+    </div>
+  </div>
+
+  <div id="provPicker" class="modal hidden">
+    <div class="modal-card picker-card">
+      <h2>选择省份 · 市级识记</h2>
+      <p class="picker-tip">先选一个省级区域，再把它的市 / 区拖回正确位置（颜色为该省所属大区的同色系）</p>
+      <div id="provGrid" class="prov-grid"></div>
+      <div class="picker-actions">
+        <button id="provPickerCancel" class="btn">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="data/provinces.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
