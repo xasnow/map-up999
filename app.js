@@ -865,7 +865,7 @@
   }
 
   // ---------- 地貌图层（河流 + 山峰，仅全国视图模式可用） ----------
-  const geoOn = { rivers: true, peaks: true };
+  const geoOn = { rivers: false, peaks: false };
 
   function ensureGeoData(cb) {
     if (window.CHINA_GEO) { cb(); return; }
