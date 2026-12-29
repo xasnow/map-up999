@@ -865,7 +865,7 @@
 
   // ---------- 地貌图层（河流 + 山峰，仅全国视图模式可用） ----------
   const geoOn = { rivers: false, peaks: false };
-  const ASSET_VER = '20261229b'; // 与 index.html 的 ?v= 保持一致，防旧缓存
+  const ASSET_VER = '20261229c'; // 与 index.html 的 ?v= 保持一致，防旧缓存
 
   function ensureGeoData(cb) {
     if (window.CHINA_GEO) { cb(); return; }
@@ -965,11 +965,13 @@
 
   riverBtn.addEventListener('click', () => {
     geoOn.rivers = !geoOn.rivers;
+    renderGeoLayers(); // 默认关闭时初始渲染为空，切换必须重画
     applyGeoToggles();
     applyGeoButtons();
   });
   peakBtn.addEventListener('click', () => {
     geoOn.peaks = !geoOn.peaks;
+    renderGeoLayers(); // 同上
     applyGeoToggles();
     applyGeoButtons();
   });
