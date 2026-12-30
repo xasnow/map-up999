@@ -79,8 +79,9 @@ body {
   100% { opacity: 0; transform: translateX(-50%) translateY(-10px); }
 }
 .first-tip-icon { font-size: 22px; line-height: 1.2; }
-.first-tip-body b { font-size: 14px; color: #8a6d1a; display: block; margin-bottom: 4px; }
+.first-tip-body b { font-size: 14px; color: #8a6d1a; display: block; margin-bottom: 6px; }
 .first-tip-body p { margin: 0; font-size: 12.5px; line-height: 1.6; color: #6b5c33; }
+.first-tip-body p + p { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #f0e3bd; }
 .first-tip-close {
   flex: 0 0 auto;
   width: 22px;
@@ -95,7 +96,7 @@ body {
   line-height: 1;
 }
 .first-tip-close:hover { background: rgba(138, 109, 26, 0.22); }
-.first-tip-actions { margin-top: 8px; display: flex; gap: 8px; }
+.first-tip-actions { margin-top: 10px; display: flex; gap: 8px; justify-content: flex-end; }
 .first-tip-btn {
   border: 1px solid #d9c68a;
   border-radius: 7px;

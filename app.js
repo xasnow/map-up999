@@ -865,7 +865,7 @@
 
   // ---------- 地貌图层（河流 + 山峰，仅全国视图模式可用） ----------
   const geoOn = { rivers: false, peaks: false };
-  const ASSET_VER = '20261229d'; // 与 index.html 的 ?v= 保持一致，防旧缓存
+  const ASSET_VER = '20261230a'; // 与 index.html 的 ?v= 保持一致，防旧缓存
 
   function ensureGeoData(cb) {
     if (window.CHINA_GEO) { cb(); return; }
@@ -1006,28 +1006,67 @@
     enterLevel(buildRegionLevel());
   }
 
-  // 市级数据按需加载
-  let cityDataLoading = false;
-  function ensureCityData(cb) {
-    ensureCityDataRetry(cb, 0);
+  // 市级数据按需加载：meta（省级列表/不可用名单）打开选择器即取；
+  // 某省的市级边界（平均 7~76KB）在点进该省时才取，避免一次拉 2.27MB 大文件
+  function getCityMeta() {
+    if (window.CHINA_CITY_META) return window.CHINA_CITY_META;
+    if (window.CHINA_CITIES) return window.CHINA_CITIES; // 兼容旧全量数据
+    return null;
   }
-  function ensureCityDataRetry(cb, attempt) {
-    if (window.CHINA_CITIES) { cb(); return; }
-    if (cityDataLoading) {
+  function getProv(adcode) {
+    const key = String(adcode);
+    if (window.CHINA_CITIES && window.CHINA_CITIES.provinces[key]) return window.CHINA_CITIES.provinces[key];
+    if (window.CHINA_CITY_PROV && window.CHINA_CITY_PROV[key]) return window.CHINA_CITY_PROV[key];
+    return null;
+  }
+  function getUnavailable() {
+    const m = getCityMeta();
+    return m ? m.unavailable : [];
+  }
+
+  let cityMetaLoading = false;
+  function ensureCityMeta(cb, attempt) {
+    if (getCityMeta()) { cb(); return; }
+    if (cityMetaLoading) {
       const iv = setInterval(() => {
-        if (window.CHINA_CITIES) { clearInterval(iv); cb(); }
+        if (getCityMeta()) { clearInterval(iv); cb(); }
       }, 120);
       return;
     }
-    cityDataLoading = true;
+    cityMetaLoading = true;
     const s = document.createElement('script');
-    // 大文件偶发传输中断：失败自动重试（带随机参数绕过坏的边缘缓存）
-    s.src = 'data/cities.js?v=' + ASSET_VER + (attempt ? '&r=' + Date.now() : '');
-    s.onload = () => { cityDataLoading = false; cb(); };
+    // 小文件偶发传输中断：失败自动重试（带随机参数绕过坏的边缘缓存）
+    s.src = 'data/cities/meta.js?v=' + ASSET_VER + (attempt ? '&r=' + Date.now() : '');
+    s.onload = () => { cityMetaLoading = false; cb(); };
     s.onerror = () => {
-      cityDataLoading = false;
+      cityMetaLoading = false;
       if (attempt < 2) {
-        setTimeout(() => ensureCityDataRetry(cb, attempt + 1), 500);
+        setTimeout(() => ensureCityMeta(cb, attempt + 1), 500);
+      } else {
+        showCityLoadError();
+      }
+    };
+    document.head.appendChild(s);
+  }
+
+  const cityProvLoading = {};
+  function ensureProvData(adcode, cb, attempt) {
+    if (getProv(adcode)) { cb(); return; }
+    const key = String(adcode);
+    if (cityProvLoading[key]) {
+      const iv = setInterval(() => {
+        if (getProv(adcode)) { clearInterval(iv); cb(); }
+      }, 120);
+      return;
+    }
+    cityProvLoading[key] = true;
+    const s = document.createElement('script');
+    s.src = 'data/cities/' + key + '.js?v=' + ASSET_VER + (attempt ? '&r=' + Date.now() : '');
+    s.onload = () => { delete cityProvLoading[key]; cb(); };
+    s.onerror = () => {
+      delete cityProvLoading[key];
+      if (attempt < 2) {
+        setTimeout(() => ensureProvData(adcode, cb, attempt + 1), 500);
       } else {
         showCityLoadError();
       }
@@ -1047,7 +1086,7 @@
       retry.textContent = '重试';
       retry.addEventListener('click', () => {
         provGrid.innerHTML = '<div class="picker-loading">市级数据加载中…</div>';
-        ensureCityData(renderPicker);
+        ensureCityMeta(renderPicker);
       });
       provGrid.appendChild(msg);
       provGrid.appendChild(retry);
@@ -1057,8 +1096,8 @@
   }
 
   function enterCityLevel(adcode) {
-    ensureCityData(() => {
-      const pd = window.CHINA_CITIES.provinces[String(adcode)];
+    ensureProvData(adcode, () => {
+      const pd = getProv(adcode);
       if (!pd) return;
       picker.classList.add('hidden');
       enterLevel(buildCityLevel(pd));
@@ -1070,7 +1109,7 @@
   // ---------- 省份选择器 ----------
   function renderPicker() {
     provGrid.innerHTML = '';
-    const unavail = window.CHINA_CITIES ? window.CHINA_CITIES.unavailable : [];
+    const unavail = getUnavailable();
     for (const rk of REGION_ORDER) {
       const list = D.provinces.filter((p) => p.region === rk);
       if (!list.length) continue;
@@ -1100,8 +1139,8 @@
   }
 
   function openPicker() {
-    if (!window.CHINA_CITIES) provGrid.innerHTML = '<div class="picker-loading">市级数据加载中…</div>';
-    ensureCityData(renderPicker);
+    if (!getCityMeta()) provGrid.innerHTML = '<div class="picker-loading">市级数据加载中…</div>';
+    ensureCityMeta(renderPicker);
     picker.classList.remove('hidden');
   }
 
