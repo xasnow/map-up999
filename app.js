@@ -865,7 +865,7 @@
 
   // ---------- 地貌图层（河流 + 山峰，仅全国视图模式可用） ----------
   const geoOn = { rivers: false, peaks: false };
-  const ASSET_VER = '20261230a'; // 与 index.html 的 ?v= 保持一致，防旧缓存
+  const ASSET_VER = '20261230b'; // 与 index.html 的 ?v= 保持一致，防旧缓存
 
   function ensureGeoData(cb) {
     if (window.CHINA_GEO) { cb(); return; }
@@ -1074,6 +1074,32 @@
     document.head.appendChild(s);
   }
 
+  // 首页空闲时后台逐个预取省份市级文件：每份 7~76KB，串行下载不抢带宽；
+  // 用户点击时若已取到则零等待，未取到走 ensureProvData 正常加载
+  let cityPrefetchStarted = false;
+  function startCityPrefetch() {
+    if (cityPrefetchStarted || window.CHINA_CITIES) return;
+    cityPrefetchStarted = true;
+    const start = () => {
+      const skip = getUnavailable().map(String);
+      const list = D.provinces.map((p) => String(p.adcode)).filter((a) => skip.indexOf(a) < 0);
+      let i = 0;
+      const next = () => {
+        if (i >= list.length) return;
+        const ad = list[i++];
+        if (getProv(ad)) { next(); return; }
+        if (cityProvLoading[ad]) { setTimeout(next, 600); return; }
+        const s = document.createElement('script');
+        s.src = 'data/cities/' + ad + '.js?v=' + ASSET_VER;
+        s.onload = () => next();
+        s.onerror = () => next(); // 预取失败静默跳过，点击时 ensureProvData 仍会加载重试
+        document.head.appendChild(s);
+      };
+      next();
+    };
+    ensureCityMeta(start);
+  }
+
   function showCityLoadError() {
     const modal = provGrid ? provGrid.closest('.modal') : null;
     if (modal && !modal.classList.contains('hidden')) {
@@ -1163,6 +1189,13 @@
 
   // ---------- 启动 ----------
   enterProvinceLevel();
+
+  // 页面空闲后开始后台预取市级数据
+  if (window.requestIdleCallback) {
+    window.requestIdleCallback(startCityPrefetch, { timeout: 8000 });
+  } else {
+    setTimeout(startCityPrefetch, 3000);
+  }
 
   // 首访引导弹条：默认每次打开都提示；点「不再提示」写入 localStorage 后不再出现
   const tipToast = document.getElementById('firstTipToast');
