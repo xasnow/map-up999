@@ -745,6 +745,7 @@
     board.classList.add('win-glow');
     modal.classList.remove('hidden');
     launchConfetti();
+    playFanfare();
   }
 
   // ---------- 控制 ----------
@@ -865,7 +866,7 @@
 
   // ---------- 地貌图层（河流 + 山峰，仅全国视图模式可用） ----------
   const geoOn = { rivers: false, peaks: false };
-  const ASSET_VER = '20261230b'; // 与 index.html 的 ?v= 保持一致，防旧缓存
+  const ASSET_VER = '20261230c'; // 与 index.html 的 ?v= 保持一致，防旧缓存
 
   function ensureGeoData(cb) {
     if (window.CHINA_GEO) { cb(); return; }
@@ -1185,6 +1186,70 @@
       else if (t.dataset.mode === 'region') enterRegionLevel();
       else if (t.dataset.mode === 'city') openPicker();
     });
+  }
+
+  // ---------- 胜利音效（Web Audio 现场合成喜庆号角+烟花碎响，无音频文件、无版权问题） ----------
+  let fanfareCtx = null;
+  function getFanfareCtx() {
+    if (!fanfareCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try { fanfareCtx = new AC(); } catch (e) { return null; }
+    }
+    if (fanfareCtx.state === 'suspended') fanfareCtx.resume();
+    return fanfareCtx.state === 'running' ? fanfareCtx : null;
+  }
+  // 首次交互预热 AudioContext，绕开浏览器自动播放限制（游戏中必然有点击，到胜利时早已就绪）
+  document.addEventListener('pointerdown', () => { getFanfareCtx(); }, { once: true, capture: true });
+
+  function playFanfare() {
+    const ctx = getFanfareCtx();
+    if (!ctx) return;
+    const t0 = ctx.currentTime + 0.05;
+    const master = ctx.createGain();
+    master.gain.value = 0.5;
+    master.connect(ctx.destination);
+    const note = (freq, start, dur, type, vol) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = type;
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.exponentialRampToValueAtTime(vol, start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+      o.connect(g);
+      g.connect(master);
+      o.start(start);
+      o.stop(start + dur + 0.05);
+    };
+    const C4 = 261.63, E4 = 329.63, G4 = 392.0, C5 = 523.25, E5 = 659.25, G5 = 783.99;
+    // 号角上行：C E G C'
+    note(C4, t0, 0.22, 'square', 0.15);
+    note(E4, t0 + 0.14, 0.22, 'square', 0.15);
+    note(G4, t0 + 0.28, 0.22, 'square', 0.15);
+    note(C5, t0 + 0.42, 0.9, 'square', 0.18);
+    // 和弦垫
+    note(C5, t0 + 0.6, 1.2, 'triangle', 0.12);
+    note(E5, t0 + 0.6, 1.2, 'triangle', 0.1);
+    note(G5, t0 + 0.6, 1.2, 'triangle', 0.1);
+    // 烟花碎响：随机高频短音撒 2.7 秒
+    for (let i = 0; i < 14; i++) {
+      const st = t0 + 0.5 + Math.random() * 2.2;
+      note(1200 + Math.random() * 1600, st, 0.08, 'sine', 0.1);
+    }
+    // 结尾上行滑音收束
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(C5, t0 + 1.8);
+    o.frequency.exponentialRampToValueAtTime(1046.5, t0 + 2.3);
+    g.gain.setValueAtTime(0.0001, t0 + 1.8);
+    g.gain.exponentialRampToValueAtTime(0.16, t0 + 1.85);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.5);
+    o.connect(g);
+    g.connect(master);
+    o.start(t0 + 1.8);
+    o.stop(t0 + 2.6);
   }
 
   // ---------- 启动 ----------
